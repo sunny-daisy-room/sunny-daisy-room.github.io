@@ -1,0 +1,116 @@
+{
+  "id": "room",
+  "title": "Sunny Daisy Room",
+  "shell": "models/room/shell-room.glb",
+  "preview": "models/room/preview-room.glb",
+  "eye": 1.4,
+  "bounds": [
+    -3,
+    3,
+    -3.3,
+    2.2
+  ],
+  "surfaces": [
+    {
+      "name": "Nightstand",
+      "x0": -3,
+      "x1": -2.55,
+      "z0": -3.25,
+      "z1": -2.75,
+      "y": 0.55
+    },
+    {
+      "name": "Study Desk",
+      "x0": 2.4,
+      "x1": 3,
+      "z0": -2.6,
+      "z1": -1.3,
+      "y": 0.76
+    },
+    {
+      "name": "Bookshelf",
+      "x0": 2.62,
+      "x1": 3,
+      "z0": -0.6,
+      "z1": 0.6,
+      "y": 0.9
+    }
+  ],
+  "items": [
+    {
+      "id": "daisy-bed",
+      "name": "Daisy Bed",
+      "desc": "A 140 × 200 cm bed with a big daisy headboard, a baby blue quilt covered in daisies, and a little flower pillow.",
+      "color": "#5aa9e6",
+      "room": "Bedroom",
+      "model": "models/room/daisy-bed.glb",
+      "thumb": "img/room/thumb-daisy-bed.png",
+      "pos": [
+        -1.83,
+        0,
+        -1.6
+      ],
+      "rot": 1.5708
+    },
+    {
+      "id": "teddy-bear",
+      "name": "Teddy Bear",
+      "desc": "A soft brown teddy bear with round ears and a baby blue bow.",
+      "color": "#c68a55",
+      "room": "Bedroom",
+      "model": "models/room/teddy-bear.glb",
+      "thumb": "img/room/thumb-teddy-bear.png",
+      "pos": [
+        2.81,
+        0.9,
+        0
+      ],
+      "rot": -1.5708
+    },
+    {
+      "id": "rainbow-lamp",
+      "name": "Rainbow Lamp",
+      "desc": "A night lamp shaped like a glowing rainbow between two fluffy clouds.",
+      "color": "#ffb86b",
+      "room": "Bedroom",
+      "model": "models/room/rainbow-lamp.glb",
+      "thumb": "img/room/thumb-rainbow-lamp.png",
+      "pos": [
+        -2.78,
+        0.55,
+        -3
+      ],
+      "rot": 0.7474
+    },
+    {
+      "id": "strawberry-box",
+      "name": "Strawberry Jewelry Box",
+      "desc": "A cute strawberry jewelry box with a leafy lid, perfect for rings and hair clips.",
+      "color": "#ff6b7a",
+      "room": "Bedroom",
+      "model": "models/room/strawberry-box.glb",
+      "thumb": "img/room/thumb-strawberry-box.png",
+      "pos": [
+        2.7,
+        0.76,
+        -1.7
+      ],
+      "rot": -1.0089
+    },
+    {
+      "id": "heart-beanbag",
+      "name": "Heart Bean Bag",
+      "desc": "A squishy butter yellow bean bag shaped like a heart, great for reading on the rug.",
+      "color": "#f5b82e",
+      "room": "Bedroom",
+      "model": "models/room/heart-beanbag.glb",
+      "thumb": "img/room/thumb-heart-beanbag.png",
+      "pos": [
+        0.8,
+        0,
+        -1
+      ],
+      "rot": -0.6747
+    }
+  ]
+}

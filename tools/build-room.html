@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Build Sunny Daisy Room 3D → GLB</title>
+  <style>body{font-family:system-ui;background:#111;color:#eee;padding:24px} pre{white-space:pre-wrap}</style>
+  <script type="importmap">
+  { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+  </script>
+</head>
+<body>
+<h1>Ruangan 3D → models/room/*.glb + models/scene-*.json</h1>
+<pre id="log"></pre>
+<script type="module">
+// Sunny Daisy Room, real size in meters. Viewer stands at 0,0, front = -z.
+import * as THREE from 'three';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const log = (t) => (document.getElementById('log').textContent += t + '\n');
+const H = 2.6;                 // tinggi dinding
+const KX = 3;                  // dinding samping di x = ±3
+const KZ = -3.3;               // dinding depan (kepala kasur)
+const BACK = 2.2;              // dinding belakang (berpintu) di belakang penonton
+
+const mat = (color, { metal = 0, rough = 0.6, opacity = 1, emissive, side = THREE.FrontSide, map } = {}) =>
+  new THREE.MeshStandardMaterial({
+    color, metalness: metal, roughness: rough, map, side,
+    transparent: opacity < 1, opacity, depthWrite: opacity >= 1,
+    ...(emissive ? { emissive, emissiveIntensity: 1 } : {}),
+  });
+const dmat = (color, o = {}) => mat(color, { ...o, side: THREE.DoubleSide });
+const mesh = (geo, m, name) => { const o = new THREE.Mesh(geo, m); if (name) o.name = name; return o; };
+const at = (o, x = 0, y = 0, z = 0) => (o.position.set(x, y, z), o);
+const box = (w, h, d, m, name) => mesh(new THREE.BoxGeometry(w, h, d), m, name);
+// kotak dengan alas di y0
+const block = (x0, x1, y0, y1, z0, z1, m, name) =>
+  at(box(x1 - x0, y1 - y0, z1 - z0, m, name), (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+function tube(a, b, r, m, name) {
+  const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b);
+  const v = new THREE.Vector3().subVectors(B, A);
+  const o = mesh(new THREE.CylinderGeometry(r, r, v.length(), 12), m, name);
+  o.position.copy(A).add(B).multiplyScalar(0.5);
+  o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize());
+  return o;
+}
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+// bidang datar yang menghadap ke arah tertentu ('up', '+z', '-z', '+x', '-x')
+function panel(w, h, m, face, name) {
+  const o = mesh(new THREE.PlaneGeometry(w, h), m, name);
+  if (face === 'up') o.rotation.x = -Math.PI / 2;
+  if (face === '+x') o.rotation.y = Math.PI / 2;
+  if (face === '-x') o.rotation.y = -Math.PI / 2;
+  if (face === '-z') o.rotation.y = Math.PI;
+  if (face === 'down') o.rotation.x = Math.PI / 2;
+  return o;
+}
+function signTex(text, bg, fg) {
+  return canvasTex(1024, 300, (x, w, h) => {
+    x.fillStyle = bg; x.beginPath(); x.roundRect(6, 6, w - 12, h - 12, 46); x.fill();
+    x.strokeStyle = fg; x.lineWidth = 10; x.beginPath(); x.roundRect(26, 26, w - 52, h - 52, 32); x.stroke();
+    x.fillStyle = fg; x.font = 'bold 170px system-ui, Segoe UI, Arial';
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(text, w / 2, h / 2 + 8, w - 120);
+  });
+}
+
+// plafon (menghadap ke bawah) + dinding belakang dengan lubang pintu di z = zBack.
+// Sisi depan saja, jadi pratinjau dari luar/atas tetap terlihat seperti rumah boneka.
+function roofAndBack(z0, zBack, { ceil, ceilGlow, wall, frame, lamp }) {
+  const g = new THREE.Group();
+  g.name = 'Plafon & Dinding Belakang';
+  const len = zBack - z0;
+  g.add(at(panel(2 * KX, len, mat(ceil, { rough: 0.9, emissive: ceilGlow }), 'down', 'Plafon'), 0, H, (z0 + zBack) / 2));
+  // list plafon
+  const trim = mat('#ffffff', { rough: 0.6 });
+  g.add(block(-KX, KX, H - 0.06, H, z0, z0 + 0.04, trim, 'List Plafon'));
+  g.add(block(-KX, -KX + 0.04, H - 0.06, H, z0, zBack, trim, 'List Plafon'));
+  g.add(block(KX - 0.04, KX, H - 0.06, H, z0, zBack, trim, 'List Plafon'));
+  // lampu downlight bulat
+  for (const [x, z] of lamp) {
+    const d = mesh(new THREE.CircleGeometry(0.11, 32), mat('#fffbea', { emissive: '#fff4cc' }), 'Lampu Plafon');
+    d.rotation.x = Math.PI / 2;
+    g.add(at(d, x, H - 0.005, z));
+    const ring = mesh(new THREE.RingGeometry(0.11, 0.14, 32), mat('#d0d0d0'), 'Bingkai Lampu');
+    ring.rotation.x = Math.PI / 2;
+    g.add(at(ring, x, H - 0.004, z));
+  }
+  // dinding belakang dengan pintu terbuka (lebar 0,9 m, tinggi 2,1 m) di tengah
+  const dw = 0.45, dh = 2.1;
+  const side = KX - dw;
+  g.add(at(panel(side, H, wall, '-z', 'Dinding Belakang'), -(dw + side / 2), H / 2, zBack));
+  g.add(at(panel(side, H, wall, '-z', 'Dinding Belakang'), dw + side / 2, H / 2, zBack));
+  g.add(at(panel(2 * dw, H - dh, wall, '-z', 'Dinding Atas Pintu'), 0, (H + dh) / 2, zBack));
+  g.add(block(-dw - 0.06, -dw, 0, dh + 0.06, zBack - 0.05, zBack + 0.02, frame, 'Kusen Pintu'));
+  g.add(block(dw, dw + 0.06, 0, dh + 0.06, zBack - 0.05, zBack + 0.02, frame, 'Kusen Pintu'));
+  g.add(block(-dw - 0.06, dw + 0.06, dh, dh + 0.06, zBack - 0.05, zBack + 0.02, frame, 'Kusen Pintu'));
+  g.add(block(-KX, -dw - 0.06, 0, 0.08, zBack - 0.015, zBack, mat('#b99a70', { rough: 0.8 }), 'Plint'));
+  g.add(block(dw + 0.06, KX, 0, 0.08, zBack - 0.015, zBack, mat('#b99a70', { rough: 0.8 }), 'Plint'));
+  return g;
+}
+
+
+// ================= SUNNY DAISY ROOM (baby blue + butter yellow) =================
+const SKY = '#bfe3ff', SKY_D = '#5aa9e6', SKY_L = '#e8f5ff', BUT = '#ffe17a', BUT_D = '#f5b82e', CREAM = '#fffaf0', PEACH = '#ffc9b5', WOOD = '#e9c99a';
+function daisyPath(x, cx, cy, r) {
+  x.fillStyle = '#ffffff';
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    x.beginPath(); x.ellipse(cx + Math.cos(a) * r * 0.55, cy + Math.sin(a) * r * 0.55, r * 0.42, r * 0.2, a, 0, Math.PI * 2); x.fill();
+  }
+  x.fillStyle = BUT_D; x.beginPath(); x.arc(cx, cy, r * 0.28, 0, Math.PI * 2); x.fill();
+}
+// bunga 3D datar: kelopak putih + tengah kuning, menghadap +z
+function daisy3D(r, petal = '#ffffff', center = BUT_D) {
+  const g = new THREE.Group();
+  const pm = dmat(petal, { rough: 0.8 });
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    const p = mesh(new THREE.CircleGeometry(1, 20), pm, 'Petal');
+    p.scale.set(r * 0.42, r * 0.2, 1); p.rotation.z = a;
+    g.add(at(p, Math.cos(a) * r * 0.55, Math.sin(a) * r * 0.55, 0));
+  }
+  const c = mesh(new THREE.SphereGeometry(r * 0.28, 16, 10), mat(center, { rough: 0.7 }), 'Flower Center');
+  c.scale.z = 0.4;
+  g.add(at(c, 0, 0, 0.01));
+  return g;
+}
+function bedroom() {
+  const g = new THREE.Group();
+  g.name = 'Sunny Daisy Room';
+  const len = BACK - KZ;
+  // lantai kayu madu
+  const floorTex = canvasTex(1024, 1024, (x, w, h) => {
+    const pw = w / 6;
+    for (let i = 0; i < 6; i++) for (let y = -(i % 2) * 170; y < h; y += 340) {
+      x.fillStyle = ['#ecd2a8', '#e5c697', '#f0d8b2'][(i + y / 340) % 3 | 0]; x.fillRect(i * pw, y, pw, 340);
+      x.strokeStyle = '#c9a774'; x.lineWidth = 3; x.strokeRect(i * pw, y, pw, 340);
+    }
+  });
+  floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(2, 2.2);
+  g.add(at(panel(2 * KX, len, mat('#ffffff', { map: floorTex, rough: 0.6 }), 'up', 'Floor'), 0, 0, (KZ + BACK) / 2));
+  // wallpaper biru muda dengan bunga daisy
+  const wp = canvasTex(512, 512, (x, w, h) => {
+    x.fillStyle = SKY; x.fillRect(0, 0, w, h);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      const cx = i * 128 + (j % 2) * 64 + 32, cy = j * 128 + 40;
+      if ((i + j) % 2) daisyPath(x, cx, cy, 30);
+      else { x.fillStyle = 'rgba(255,255,255,.85)'; x.beginPath(); x.arc(cx, cy, 5, 0, Math.PI * 2); x.fill(); }
+    }
+  });
+  wp.wrapS = wp.wrapT = THREE.RepeatWrapping;
+  const wpM = (rx) => { const t = wp.clone(); t.needsUpdate = true; t.repeat.set(rx, 3.2); return mat('#ffffff', { map: t, rough: 0.9 }); };
+  g.add(at(panel(2 * KX, H, wpM(7), '+z', 'Front Wall'), 0, H / 2, KZ));
+  g.add(at(panel(len, H, wpM(6.5), '+x', 'Left Wall'), -KX, H / 2, (KZ + BACK) / 2));
+  g.add(at(panel(len, H, mat('#fff3c4', { rough: 0.9 }), '-x', 'Right Wall'), KX, H / 2, (KZ + BACK) / 2));
+  // wainscoting putih setinggi 0,9 m (panel papan)
+  const wain = canvasTex(512, 256, (x, w, h) => {
+    x.fillStyle = '#ffffff'; x.fillRect(0, 0, w, h);
+    x.strokeStyle = '#dfe7ef'; x.lineWidth = 6;
+    for (let i = 0; i <= 8; i++) { x.beginPath(); x.moveTo(i * 64, 0); x.lineTo(i * 64, h); x.stroke(); }
+  });
+  wain.wrapS = THREE.RepeatWrapping;
+  const wainM = (rx) => { const t = wain.clone(); t.needsUpdate = true; t.repeat.set(rx, 1); return mat('#ffffff', { map: t, rough: 0.7 }); };
+  g.add(at(panel(2 * KX, 0.9, wainM(6), '+z', 'Wainscoting'), 0, 0.45, KZ + 0.005));
+  g.add(at(panel(len, 0.9, wainM(5.5), '+x', 'Wainscoting'), -KX + 0.005, 0.45, (KZ + BACK) / 2));
+  g.add(at(panel(len, 0.9, wainM(5.5), '-x', 'Wainscoting'), KX - 0.005, 0.45, (KZ + BACK) / 2));
+  const rail = mat(BUT, { rough: 0.5 });
+  g.add(block(-KX, KX, 0.9, 0.95, KZ, KZ + 0.025, rail, 'Chair Rail'));
+  g.add(block(-KX, -KX + 0.025, 0.9, 0.95, KZ, BACK, rail, 'Chair Rail'));
+  g.add(block(KX - 0.025, KX, 0.9, 0.95, KZ, BACK, rail, 'Chair Rail'));
+
+  // jendela persegi: langit cerah, awan, pelangi + tirai kotak-kotak kuning
+  const view = canvasTex(512, 512, (x, w, h) => {
+    const gr = x.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#6fc3ff'); gr.addColorStop(1, '#d6f0ff');
+    x.fillStyle = gr; x.fillRect(0, 0, w, h);
+    ['#ff8a8a', '#ffb86b', '#ffe17a', '#8fe0a0', '#7fc4ff', '#b49cff'].forEach((c, i) => {
+      x.strokeStyle = c; x.lineWidth = 16; x.beginPath(); x.arc(w / 2, h * 0.95, 300 - i * 16, Math.PI, 0); x.stroke();
+    });
+    x.fillStyle = '#ffffff';
+    for (const [cx, cy, r] of [[110, 150, 40], [150, 140, 50], [195, 155, 36], [360, 90, 34], [395, 80, 44], [430, 92, 30]]) { x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fill(); }
+    x.fillStyle = '#7cc96a'; x.fillRect(0, h * 0.88, w, h * 0.12);
+  });
+  g.add(at(panel(1.6, 1.15, mat('#ffffff', { map: view, emissive: '#3a4a5a' }), '+z', 'Window Glass'), -0.2, 1.6, KZ + 0.01));
+  const frame = mat('#ffffff', { rough: 0.4 });
+  g.add(block(-1.06, 0.66, 1.0, 1.06, KZ, KZ + 0.08, frame, 'Window Frame'));
+  g.add(block(-1.06, 0.66, 2.14, 2.2, KZ, KZ + 0.08, frame, 'Window Frame'));
+  g.add(block(-1.06, -1.0, 1.0, 2.2, KZ, KZ + 0.08, frame, 'Window Frame'));
+  g.add(block(0.6, 0.66, 1.0, 2.2, KZ, KZ + 0.08, frame, 'Window Frame'));
+  g.add(block(-0.23, -0.17, 1.0, 2.2, KZ, KZ + 0.06, frame, 'Window Frame'));
+  g.add(block(-1.12, 0.72, 0.95, 1.0, KZ, KZ + 0.14, frame, 'Window Sill'));
+  const ging = canvasTex(256, 256, (x, w, h) => {
+    x.fillStyle = '#ffffff'; x.fillRect(0, 0, w, h);
+    x.fillStyle = 'rgba(245,184,46,.55)';
+    for (let i = 0; i < 8; i++) { x.fillRect(i * 32, 0, 16, h); x.fillRect(0, i * 32, w, 16); }
+  });
+  ging.wrapS = ging.wrapT = THREE.RepeatWrapping; ging.repeat.set(2, 4);
+  const cur = dmat('#ffffff', { map: ging, rough: 1 });
+  for (const cx of [-1.3, 0.9]) {
+    const c = mesh(new THREE.CylinderGeometry(0.22, 0.28, 1.55, 16, 1, true, 0, Math.PI), cur, 'Curtain');
+    c.rotation.y = Math.PI / 2;
+    g.add(at(c, cx, 1.5, KZ + 0.12));
+    g.add(at(mesh(new THREE.TorusGeometry(0.17, 0.02, 8, 20), mat(SKY_D), 'Curtain Tie'), cx, 1.3, KZ + 0.12).rotateX(Math.PI / 2));
+  }
+  g.add(tube([-1.7, 2.28, KZ + 0.12], [1.3, 2.28, KZ + 0.12], 0.018, mat(BUT_D, { metal: 0.5, rough: 0.3 }), 'Curtain Rod'));
+
+  // bendera bunting warna-warni di dinding depan
+  const flagCols = ['#ff9fb2', BUT, '#8fe0a0', SKY_D, '#b49cff'];
+  for (let i = 0; i < 14; i++) {
+    const t = (i + 0.5) / 14, x = -2.8 + t * 5.6, y = 2.42 - Math.sin(t * Math.PI) * 0.12;
+    const tri = new THREE.Shape(); tri.moveTo(-0.11, 0); tri.lineTo(0.11, 0); tri.lineTo(0, -0.2); tri.closePath();
+    g.add(at(mesh(new THREE.ShapeGeometry(tri), dmat(flagCols[i % 5], { rough: 0.9 }), 'Bunting'), x, y, KZ + 0.04));
+  }
+  g.add(tube([-2.9, 2.44, KZ + 0.04], [2.9, 2.44, KZ + 0.04], 0.005, mat('#ffffff'), 'Bunting String'));
+
+  // nakas kuning di sisi kasur (dinding kiri, dekat sudut depan)
+  g.add(block(-KX, -KX + 0.45, 0, 0.55, KZ + 0.05, KZ + 0.55, mat(BUT, { rough: 0.5 }), 'Nightstand'));
+  g.add(block(-KX + 0.45, -KX + 0.47, 0.3, 0.5, KZ + 0.08, KZ + 0.52, mat('#ffffff'), 'Nightstand Drawer'));
+  g.add(at(mesh(new THREE.SphereGeometry(0.025, 10, 8), mat(SKY_D, { rough: 0.3 }), 'Knob'), -KX + 0.48, 0.4, KZ + 0.3));
+  // meja belajar putih di dinding kanan + kursi kuning
+  g.add(block(KX - 0.6, KX, 0.72, 0.76, -2.6, -1.3, mat('#ffffff', { rough: 0.45 }), 'Study Desk'));
+  for (const z of [-2.56, -1.34]) for (const x of [KX - 0.56, KX - 0.04]) g.add(block(x - 0.02, x + 0.02, 0, 0.72, z - 0.02, z + 0.02, mat(SKY_D), 'Desk Leg'));
+  g.add(block(KX - 0.58, KX - 0.02, 0.55, 0.72, -2.58, -2.1, mat(SKY, { rough: 0.5 }), 'Desk Drawer'));
+  g.add(at(mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 28), mat(BUT, { rough: 0.9 }), 'Desk Chair Seat'), KX - 0.95, 0.46, -1.95));
+  g.add(at(mesh(new THREE.CylinderGeometry(0.03, 0.16, 0.42, 16), mat('#ffffff'), 'Desk Chair Base'), KX - 0.95, 0.21, -1.95));
+  // papan gabus + foto polaroid di atas meja
+  g.add(at(panel(1.0, 0.65, mat('#d9a86b', { rough: 1 }), '-x', 'Cork Board'), KX - 0.01, 1.45, -1.95));
+  ['#ff9fb2', '#8fe0a0', '#7fc4ff', BUT].forEach((c, i) => {
+    g.add(at(panel(0.16, 0.19, mat('#ffffff'), '-x', 'Polaroid'), KX - 0.015, 1.5 + (i % 2) * 0.03 - 0.1 * (i >> 1), -2.25 + i * 0.2));
+    g.add(at(panel(0.13, 0.12, mat(c), '-x', 'Photo'), KX - 0.018, 1.52 + (i % 2) * 0.03 - 0.1 * (i >> 1), -2.25 + i * 0.2));
+  });
+  // rak buku rendah (dinding kanan, tengah)
+  g.add(block(KX - 0.38, KX, 0, 0.9, -0.6, 0.6, mat('#ffffff', { rough: 0.5 }), 'Bookshelf'));
+  for (const y of [0.3, 0.6]) g.add(block(KX - 0.4, KX - 0.38, y - 0.015, y + 0.015, -0.6, 0.6, mat(SKY_D), 'Shelf Edge'));
+  const books = ['#ff9fb2', SKY_D, BUT_D, '#8fe0a0', '#b49cff', '#ffb86b', '#7fc4ff'];
+  for (const y0 of [0.04, 0.33]) books.forEach((c, i) => g.add(block(KX - 0.34, KX - 0.08, y0, y0 + 0.2 + (i % 3) * 0.03, -0.55 + i * 0.07, -0.49 + i * 0.07, mat(c, { rough: 0.6 }), 'Book')));
+  g.add(at(mesh(new THREE.SphereGeometry(0.1, 16, 12), mat('#8fe0a0', { rough: 0.8 }), 'Plant'), KX - 0.2, 0.75, 0.35));
+  g.add(at(mesh(new THREE.CylinderGeometry(0.08, 0.06, 0.12, 16), mat(PEACH), 'Plant Pot'), KX - 0.2, 0.66, 0.35));
+  // karpet bulat daisy di tengah
+  const rugTex = canvasTex(512, 512, (x, w, h) => {
+    x.fillStyle = SKY_L; x.beginPath(); x.arc(256, 256, 256, 0, Math.PI * 2); x.fill();
+    daisyPath(x, 256, 256, 240);
+  });
+  const rug = mesh(new THREE.CircleGeometry(0.95, 48), mat('#ffffff', { map: rugTex, rough: 1 }), 'Daisy Rug');
+  rug.rotation.x = -Math.PI / 2;
+  g.add(at(rug, 0.3, 0.006, -0.8));
+  const rugBase = mesh(new THREE.CircleGeometry(1.0, 48), mat(SKY, { rough: 1 }), 'Rug Base');
+  rugBase.rotation.x = -Math.PI / 2;
+  g.add(at(rugBase, 0.3, 0.004, -0.8));
+  // pelangi + papan "SWEET DREAMS" di dinding kiri di atas kasur
+  ['#ff8a8a', '#ffb86b', '#ffe17a', '#8fe0a0', '#7fc4ff'].forEach((c, i) => {
+    const arc = mesh(new THREE.RingGeometry(0.31 - i * 0.05, 0.36 - i * 0.05, 40, 1, 0, Math.PI), dmat(c, { rough: 0.8 }), 'Rainbow Decal');
+    arc.rotation.y = Math.PI / 2;
+    g.add(at(arc, -KX + 0.012 + i * 0.001, 1.72, -1.6));
+  });
+  for (const dz of [-0.36, 0.36]) {
+    for (const [ddz, dy, r] of [[0, 0, 0.1], [0.1, 0.03, 0.08], [-0.1, 0.02, 0.08]]) {
+      const c = mesh(new THREE.SphereGeometry(r, 14, 10), mat('#ffffff', { rough: 1 }), 'Cloud Decal');
+      c.scale.x = 0.3;
+      g.add(at(c, -KX + 0.02, 1.74 + dy, -1.6 + dz + ddz));
+    }
+  }
+  const sign = canvasTex(1024, 300, (x, w, h) => {
+    x.fillStyle = '#ffffff'; x.beginPath(); x.roundRect(6, 6, w - 12, h - 12, 140); x.fill();
+    x.strokeStyle = SKY_D; x.lineWidth = 12; x.setLineDash([26, 18]); x.beginPath(); x.roundRect(30, 30, w - 60, h - 60, 120); x.stroke();
+    x.fillStyle = SKY_D; x.font = 'bold 118px system-ui, Segoe UI, Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText('SWEET DREAMS', w / 2, h / 2 + 6, w - 200);
+    daisyPath(x, 80, 150, 50); daisyPath(x, w - 80, 150, 50);
+  });
+  g.add(at(panel(1.2, 0.35, mat('#ffffff', { map: sign }), '+x', 'Name Sign'), -KX + 0.02, 2.33, -1.6));
+  // bunga daisy 3D kecil di dinding depan dekat jendela
+  for (const [x, y, r] of [[-2.3, 1.7, 0.16], [-2.0, 1.35, 0.11], [1.5, 1.8, 0.14], [1.9, 1.45, 0.1]]) g.add(at(daisy3D(r), x, y, KZ + 0.02));
+  // lampu gantung lampion kertas
+  for (const [x, z, c] of [[0.3, -0.8, '#ffffff'], [-0.5, -0.4, BUT], [1.0, -0.3, SKY]]) {
+    const yb = 2.05 + (x > 0 ? 0.05 : 0);
+    g.add(tube([x, H, z], [x, yb + 0.14, z], 0.005, mat('#ffffff'), 'Lantern Cord'));
+    const l = mesh(new THREE.SphereGeometry(0.15, 20, 14), mat(c, { emissive: c === '#ffffff' ? '#fff6dc' : c, rough: 0.9 }), 'Paper Lantern');
+    l.scale.y = 0.9;
+    g.add(at(l, x, yb, z));
+  }
+
+  g.add(roofAndBack(KZ, BACK, { ceil: '#fbfdff', ceilGlow: '#a8b0b8', wall: mat(SKY_L, { rough: 0.9 }), frame: mat(BUT_D, { rough: 0.5 }),
+    lamp: [[-1.6, -2.2], [1.6, -2.2], [-1.6, 1.0], [1.6, 1.0]] }));
+  return g;
+}
+const SURFACES = [
+  { name: 'Nightstand', x0: -KX, x1: -KX + 0.45, z0: KZ + 0.05, z1: KZ + 0.55, y: 0.55 },
+  { name: 'Study Desk', x0: KX - 0.6, x1: KX, z0: -2.6, z1: -1.3, y: 0.76 },
+  { name: 'Bookshelf', x0: KX - 0.38, x1: KX, z0: -0.6, z1: 0.6, y: 0.9 },
+];
+
+// ================= 5 ITEMS =================
+function daisyBed() {
+  const g = new THREE.Group();
+  const W = 1.4, L = 2.0;    // headboard at -z
+  const wood = mat('#ffffff', { rough: 0.45 });
+  g.add(block(-W / 2 - 0.04, W / 2 + 0.04, 0.1, 0.3, -L / 2, L / 2, wood, 'Bed Frame'));
+  for (const [x, z] of [[-W / 2, -L / 2], [W / 2, -L / 2], [-W / 2, L / 2], [W / 2, L / 2]]) g.add(block(x - 0.04, x + 0.04, 0, 0.1, z - 0.04, z + 0.04, mat(BUT_D), 'Bed Leg'));
+  // sandaran kepala bunga besar: kelopak putih, tengah kuning
+  const hb = new THREE.Group();
+  const petalM = mat('#ffffff', { rough: 0.8 });
+  for (let i = 0; i < 10; i++) {
+    const a = (i * Math.PI) / 5;
+    const p = mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.08, 24), petalM, 'Headboard Petal');
+    p.rotation.x = Math.PI / 2; p.scale.set(1, 1, 1);
+    hb.add(at(p, Math.cos(a) * 0.48, Math.sin(a) * 0.48, 0));
+  }
+  const ctr = mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.11, 32), mat(BUT, { rough: 0.7 }), 'Headboard Center');
+  ctr.rotation.x = Math.PI / 2;
+  hb.add(ctr);
+  hb.scale.set(0.95, 0.95, 1);
+  g.add(at(hb, 0, 0.95, -L / 2 - 0.06));
+  g.add(block(-0.05, 0.05, 0.1, 0.55, -L / 2 - 0.1, -L / 2 - 0.02, wood, 'Headboard Post'));
+  // kasur + selimut biru dengan daisy
+  g.add(block(-W / 2, W / 2, 0.3, 0.52, -L / 2, L / 2, mat('#ffffff', { rough: 0.9 }), 'Mattress'));
+  const quilt = canvasTex(512, 512, (x, w, h) => {
+    x.fillStyle = SKY; x.fillRect(0, 0, w, h);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) daisyPath(x, i * 128 + 64 + (j % 2) * 30, j * 128 + 64, 36);
+  });
+  const qm = mat('#ffffff', { map: quilt, rough: 0.95 });
+  g.add(block(-W / 2 - 0.03, W / 2 + 0.03, 0.42, 0.56, -L / 2 + 0.6, L / 2 + 0.03, qm, 'Quilt'));
+  for (const s of [-1, 1]) g.add(block(s * (W / 2 + 0.03) - 0.003, s * (W / 2 + 0.03) + 0.003, 0.2, 0.56, -L / 2 + 0.6, L / 2 + 0.035, mat(SKY, { rough: 0.95 }), 'Quilt'));
+  g.add(block(-W / 2 - 0.035, W / 2 + 0.035, 0.2, 0.42, L / 2 - 0.005, L / 2 + 0.035, mat(SKY, { rough: 0.95 }), 'Quilt'));
+  g.add(block(-W / 2 - 0.03, W / 2 + 0.03, 0.52, 0.6, -L / 2 + 0.55, -L / 2 + 0.78, mat(BUT, { rough: 0.9 }), 'Quilt Fold'));
+  for (const [x, c] of [[-0.33, '#ffffff'], [0.33, BUT]]) {
+    const p = mesh(new THREE.SphereGeometry(0.5, 24, 12), mat(c, { rough: 0.95 }), 'Pillow');
+    p.scale.set(0.56, 0.14, 0.32);
+    g.add(at(p, x, 0.62, -L / 2 + 0.27));
+  }
+  // bantal kecil berbentuk bunga
+  const fp = daisy3D(0.14);
+  fp.rotation.x = -0.5;
+  g.add(at(fp, 0, 0.72, -L / 2 + 0.5));
+  return g;
+}
+function teddyBear() {
+  const g = new THREE.Group();
+  const fur = mat('#c68a55', { rough: 1 });
+  const light = mat('#ecc9a0', { rough: 1 });
+  const sph = (r, m, x, y, z, sx = 1, sy = 1, sz = 1, name = 'Teddy') => { const s = mesh(new THREE.SphereGeometry(r, 24, 16), m, name); s.scale.set(sx, sy, sz); return at(s, x, y, z); };
+  g.add(sph(0.13, fur, 0, 0.15, 0, 1, 1.1, 0.9, 'Body'));
+  g.add(sph(0.08, light, 0, 0.14, 0.08, 1, 1.2, 0.5, 'Belly'));
+  g.add(sph(0.11, fur, 0, 0.37, 0.01, 1.05, 0.95, 1, 'Head'));
+  g.add(sph(0.05, light, 0, 0.34, 0.1, 1.2, 0.9, 0.8, 'Muzzle'));
+  g.add(sph(0.016, mat('#3a2418', { rough: 0.3 }), 0, 0.36, 0.145, 1.3, 1, 1, 'Nose'));
+  for (const s of [-1, 1]) {
+    g.add(sph(0.045, fur, s * 0.09, 0.46, -0.01, 1, 1, 0.6, 'Ear'));
+    g.add(sph(0.026, light, s * 0.09, 0.46, 0.01, 1, 1, 0.4, 'Inner Ear'));
+    g.add(sph(0.015, mat('#222222', { rough: 0.3 }), s * 0.04, 0.4, 0.1, 1, 1.15, 1, 'Eye'));
+    g.add(sph(0.045, fur, s * 0.13, 0.18, 0.05, 0.8, 1.4, 0.8, 'Arm'));
+    g.add(sph(0.055, fur, s * 0.08, 0.04, 0.08, 0.9, 0.7, 1.3, 'Leg'));
+    g.add(sph(0.03, light, s * 0.08, 0.04, 0.15, 1, 1, 0.3, 'Paw'));
+  }
+  const bow = mat(SKY_D, { rough: 0.6 });
+  g.add(sph(0.04, bow, -0.045, 0.27, 0.1, 1, 0.65, 0.5, 'Bow'));
+  g.add(sph(0.04, bow, 0.045, 0.27, 0.1, 1, 0.65, 0.5, 'Bow'));
+  g.add(sph(0.018, bow, 0, 0.27, 0.115, 1, 1, 1, 'Bow'));
+  return g;
+}
+function rainbowLamp() {
+  const g = new THREE.Group();
+  g.add(block(-0.14, 0.14, 0, 0.04, -0.05, 0.05, mat('#ffffff', { rough: 0.5 }), 'Lamp Base'));
+  ['#ff8a8a', '#ffb86b', '#ffe17a', '#8fe0a0', '#7fc4ff'].forEach((c, i) => {
+    const r = 0.13 - i * 0.022;
+    const a = mesh(new THREE.TorusGeometry(r, 0.011, 10, 32, Math.PI), mat(c, { emissive: c, rough: 0.5 }), 'Rainbow Arc');
+    g.add(at(a, 0, 0.04, 0));
+  });
+  for (const s of [-1, 1]) {
+    for (const [dx, dy, r] of [[0, 0, 0.035], [s * 0.03, 0.01, 0.028], [-s * 0.028, 0.008, 0.025]]) {
+      g.add(at(mesh(new THREE.SphereGeometry(r, 14, 10), mat('#ffffff', { emissive: '#f4f4ff', rough: 0.9 }), 'Lamp Cloud'), s * 0.12 + dx, 0.06 + dy, 0.01));
+    }
+  }
+  return g;
+}
+function jewelryBox() {
+  const g = new THREE.Group();
+  // kotak perhiasan berbentuk stroberi
+  const red = mat('#ff6b7a', { rough: 0.45 });
+  const body = mesh(new THREE.SphereGeometry(0.1, 28, 18, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55), red, 'Strawberry Box');
+  body.scale.set(1, 1.15, 1);
+  g.add(at(body, 0, 0.115, 0));
+  const lid = mesh(new THREE.SphereGeometry(0.1, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.45), red, 'Strawberry Lid');
+  lid.scale.set(1, 1.0, 1);
+  g.add(at(lid, 0, 0.13, 0));
+  // biji stroberi
+  for (let i = 0; i < 26; i++) {
+    const a = i * 2.4, yy = -0.06 + (i % 6) * 0.025;
+    const rr = Math.sqrt(Math.max(0, 0.0105 - yy * yy * 0.8));
+    g.add(at(mesh(new THREE.SphereGeometry(0.006, 6, 4), mat(BUT, { rough: 0.5 }), 'Seed'), Math.cos(a) * rr, 0.13 + yy, Math.sin(a) * rr));
+  }
+  // daun hijau + tangkai
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3;
+    const l = mesh(new THREE.ConeGeometry(0.03, 0.08, 8), mat('#5cbf6a', { rough: 0.7 }), 'Leaf');
+    l.rotation.z = Math.PI / 2 + 0.25; l.rotation.y = -a;
+    g.add(at(l, Math.cos(a) * 0.035, 0.225, Math.sin(a) * 0.035));
+  }
+  g.add(tube([0, 0.22, 0], [0.01, 0.27, 0], 0.008, mat('#4a9d55'), 'Stem'));
+  g.add(at(mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.02, 24), mat('#ffffff', { rough: 0.4 }), 'Box Stand'), 0, 0.01, 0));
+  return g;
+}
+function heartBeanBag() {
+  const g = new THREE.Group();
+  const s = new THREE.Shape();
+  s.moveTo(0, -0.35);
+  s.bezierCurveTo(-0.15, -0.2, -0.45, -0.05, -0.42, 0.18);
+  s.bezierCurveTo(-0.38, 0.4, -0.08, 0.42, 0, 0.22);
+  s.bezierCurveTo(0.08, 0.42, 0.38, 0.4, 0.42, 0.18);
+  s.bezierCurveTo(0.45, -0.05, 0.15, -0.2, 0, -0.35);
+  const geo = new THREE.ExtrudeGeometry(s, { depth: 0.2, bevelEnabled: true, bevelSize: 0.08, bevelThickness: 0.1, bevelSegments: 8, curveSegments: 24 });
+  geo.center();
+  const heart = mesh(geo, mat(BUT, { rough: 1 }), 'Heart Bean Bag');
+  heart.rotation.x = -1.2;   // miring seperti bantal duduk
+  g.add(at(heart, 0, 0.3, 0));
+  const edge = mesh(new THREE.TorusGeometry(0.06, 0.012, 8, 20), mat(SKY_D), 'Button');
+  g.add(at(edge, 0, 0.42, 0.12).rotateX(-1.2));
+  return g;
+}
+
+const ITEMS = [
+  { id: 'daisy-bed', name: 'Daisy Bed', color: '#5aa9e6', room: 'Bedroom', build: daisyBed, rot: Math.PI / 2,
+    desc: 'A 140 × 200 cm bed with a big daisy headboard, a baby blue quilt covered in daisies, and a little flower pillow.' },
+  { id: 'teddy-bear', name: 'Teddy Bear', color: '#c68a55', room: 'Bedroom', build: teddyBear,
+    desc: 'A soft brown teddy bear with round ears and a baby blue bow.' },
+  { id: 'rainbow-lamp', name: 'Rainbow Lamp', color: '#ffb86b', room: 'Bedroom', build: rainbowLamp,
+    desc: 'A night lamp shaped like a glowing rainbow between two fluffy clouds.' },
+  { id: 'strawberry-box', name: 'Strawberry Jewelry Box', color: '#ff6b7a', room: 'Bedroom', build: jewelryBox,
+    desc: 'A cute strawberry jewelry box with a leafy lid, perfect for rings and hair clips.' },
+  { id: 'heart-beanbag', name: 'Heart Bean Bag', color: '#f5b82e', room: 'Bedroom', build: heartBeanBag,
+    desc: 'A squishy butter yellow bean bag shaped like a heart, great for reading on the rug.' },
+];
+const SPOTS = {
+  'daisy-bed': [-KX + 0.1 + 1.0 + 0.07, 0, -1.6],
+  'teddy-bear': [KX - 0.19, 0.9, 0.0],
+  'rainbow-lamp': [-KX + 0.22, 0.55, KZ + 0.3],
+  'strawberry-box': [KX - 0.3, 0.76, -1.7],
+  'heart-beanbag': [0.8, 0, -1.0],
+};
+const ROOM_ID = 'room', ROOM_TITLE = 'Sunny Daisy Room';
+
+const exporter = new GLTFExporter();
+const glb = (obj) => exporter.parseAsync(obj, { binary: true });
+async function save(path, body) {
+  const res = await fetch(`/save?path=${path}`, { method: 'POST', body });
+  log(await res.text());
+}
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setSize(512, 512);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+async function thumb(obj, path, dir = [0.55, 0.6, 1], fit = 1.65) {
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight('#ffffff', '#555566', 2.2));
+  const sun = new THREE.DirectionalLight('#ffffff', 2.2);
+  sun.position.set(1, 2, 1.5);
+  scene.add(sun, obj);
+  const b = new THREE.Box3().setFromObject(obj);
+  const size = b.getSize(new THREE.Vector3()).length();
+  const center = b.getCenter(new THREE.Vector3());
+  const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 80);
+  cam.position.copy(center).add(new THREE.Vector3(...dir).normalize().multiplyScalar(size * fit));
+  cam.lookAt(center);
+  renderer.render(scene, cam);
+  const blob = await new Promise((r) => renderer.domElement.toBlob(r, 'image/png'));
+  scene.remove(obj);
+  await save(path, blob);
+}
+const faceUser = ([x, , z]) => Math.atan2(-x, -z);
+
+async function run() {
+  const models = {};
+  for (const it of ITEMS) {
+    const m = it.build();
+    m.name = it.id;
+    models[it.id] = m;
+    await save(`models/room/${it.id}.glb`, await glb(m));
+    await thumb(m.clone(), `img/room/thumb-${it.id}.png`);
+  }
+  const id = ROOM_ID, title = ROOM_TITLE;
+  const shell = bedroom();
+  await save(`models/room/shell-${id}.glb`, await glb(shell));
+  const preview = bedroom();
+  const items = [];
+  for (const it of ITEMS) {
+    const pos = SPOTS[it.id];
+    const rot = it.rot ?? faceUser(pos);
+    const m = models[it.id].clone();
+    m.position.set(...pos);
+    m.rotation.y = rot;
+    preview.add(m);
+    items.push({ id: it.id, name: it.name, desc: it.desc, color: it.color, room: it.room,
+      model: `models/room/${it.id}.glb`, thumb: `img/room/thumb-${it.id}.png`,
+      pos: pos.map((v) => +v.toFixed(3)), rot: +rot.toFixed(4) });
+  }
+  await save(`models/room/preview-${id}.glb`, await glb(preview));
+  await thumb(preview, `img/room/thumb-${id}.png`, [0, 1.1, 1], 0.95);
+  await save(`models/scene-${id}.json`, JSON.stringify({
+    id, title, shell: `models/room/shell-${id}.glb`, preview: `models/room/preview-${id}.glb`,
+    eye: 1.4, bounds: [-KX, KX, KZ, BACK], surfaces: SURFACES, items,
+  }, null, 2));
+  window.buildDone = true;
+}
+run().catch((e) => { log('ERROR ' + e.stack); window.buildError = String(e); });
+</script>
+</body>
+</html>
